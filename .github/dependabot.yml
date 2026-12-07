@@ -2,6 +2,8 @@ version: 2
 updates:
   - package-ecosystem: "npm"
     directory: "/"
+    commit-message:
+      prefix: "fix(deps)"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -15,6 +17,8 @@ updates:
 
   - package-ecosystem: "docker"
     directory: "/"
+    commit-message:
+      prefix: "fix(deps)"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -28,6 +32,8 @@ updates:
 
   - package-ecosystem: "github-actions"
     directory: "/"
+    commit-message:
+      prefix: "ci(deps)"
     schedule:
       interval: "weekly"
       day: "monday"
