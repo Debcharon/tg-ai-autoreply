@@ -14,7 +14,7 @@
 1. **Telegram Premium**：只有 Premium 账号才能连接聊天机器人。
 2. 在 [@BotFather](https://t.me/BotFather) 创建机器人，拿到 token；然后 `/mybots` → 选你的机器人 → **Bot Settings → Business Mode → 打开**。
 3. 一个 AI 的 API key（Gemini 在 https://aistudio.google.com/apikey 申请）。
-4. Node.js 22.13 或更高（用了 Node 内置的 SQLite）；用 Docker 部署则不需要装 Node。
+4. Node.js 26 LTS（推荐，最低 22.13，因为用了 Node 内置的 SQLite）；用 Docker 部署则不需要装 Node。
 
 ## 本地运行
 

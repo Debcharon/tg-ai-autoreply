@@ -58,7 +58,7 @@ export class SqlStore implements Store {
   }
 }
 
-// ---------- SQLite（Node 22.13+ 内置 node:sqlite，不用装数据库）----------
+// ---------- SQLite（Node 内置 node:sqlite，最低 22.13，推荐 26 LTS，不用装数据库）----------
 export async function sqliteDriver(file: string): Promise<Driver> {
   const { mkdirSync } = await import("node:fs");
   const { dirname } = await import("node:path");
