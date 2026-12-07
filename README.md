@@ -50,8 +50,12 @@ GRANT ALL ON tgbot.* TO 'tgbot'@'%';
 
 ### 方式一：Docker
 
+镜像已发布（amd64 / arm64）：`microcharon/tg-ai-autoreply`（Docker Hub）和 `ghcr.io/debcharon/tg-ai-autoreply`。
+`latest` 跟随 main 分支，版本号标签跟随 Release。只需要 `docker-compose.yml` 和 `.env` 两个文件：
+
 ```bash
 cp .env.example .env      # 填 BOT_TOKEN、GEMINI_API_KEY，选 STORE
+docker compose pull
 docker compose up -d
 docker compose logs -f    # 看到「机器人已启动」就行
 ```
@@ -88,6 +92,14 @@ journalctl -u tg-ai-autoreply -f
 5. 想回到本地调试时直接 `npm run dev`，它会自动删除 webhook。
 
 > AWS Lambda 也可以：`webhookCallback(bot, "aws-lambda-async")` 换个适配器即可，逻辑都在 `src/bot.ts`。
+
+## 发布（维护者）
+
+- 推送到 `main`：GitHub Actions 检查类型、构建镜像，并把 `latest` 推到 Docker Hub 和 GHCR。
+- 打 tag `v1.YYYYMMDD.N`（如 `v1.20261207.0`）并推送：发布带版本号的镜像，并创建 GitHub Release（附源码包和校验和）。
+  ```bash
+  git tag v1.20261207.0 && git push origin v1.20261207.0
+  ```
 
 ## 切换 AI
 
