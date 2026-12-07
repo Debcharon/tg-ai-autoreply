@@ -20,9 +20,9 @@ jobs:
       - name: Validate release tag
         shell: bash
         run: |
-          [[ "$GITHUB_REF_NAME" =~ ^v1\.(20[0-9]{2})(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])\.([0-9]|[1-9][0-9]+)$ ]] || { echo "Expected v1.YYYYMMDD.N, such as v1.20261207.0" >&2; exit 1; }
-          release_date="${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}"
-          [[ "$(date -u -d "$release_date" +%Y-%m-%d 2>/dev/null)" == "$release_date" ]] || { echo "Invalid release date" >&2; exit 1; }
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "Expected a SemVer tag vX.Y.Z, such as v1.2.3" >&2; exit 1; }
+          pkg_version="$(jq -r .version package.json)"
+          [[ "$GITHUB_REF_NAME" == "v$pkg_version" ]] || { echo "Tag $GITHUB_REF_NAME does not match package.json version $pkg_version" >&2; exit 1; }
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - uses: actions/setup-node@v7
         with:
@@ -55,16 +55,26 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Lowercase GHCR owner
         run: echo "GHCR_OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+      - name: Compute image tags (X.Y.Z, X.Y, X)
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: |
+            ${{ env.DOCKERHUB_IMAGE }}
+            ghcr.io/${{ env.GHCR_OWNER }}/tg-ai-autoreply
+          flavor: latest=false
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}},enable=${{ !startsWith(github.ref_name, 'v0.') }}
       - name: Publish versioned image
         uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          build-args: VERSION=${{ github.ref_name }}
-          tags: |
-            ${{ env.DOCKERHUB_IMAGE }}:${{ github.ref_name }}
-            ghcr.io/${{ env.GHCR_OWNER }}/tg-ai-autoreply:${{ github.ref_name }}
+          build-args: VERSION=${{ steps.meta.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
 
   publish-release:
     needs: publish-image
@@ -89,8 +99,8 @@ jobs:
           {
             echo "## Docker"
             echo '```bash'
-            echo "docker pull ${DOCKERHUB_IMAGE}:${GITHUB_REF_NAME}"
-            echo "docker pull ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/tg-ai-autoreply:${GITHUB_REF_NAME}"
+            echo "docker pull ${DOCKERHUB_IMAGE}:${GITHUB_REF_NAME#v}"
+            echo "docker pull ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/tg-ai-autoreply:${GITHUB_REF_NAME#v}"
             echo '```'
           } > notes.md
       - name: Publish GitHub Release
