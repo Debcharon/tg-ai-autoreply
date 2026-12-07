@@ -1,0 +1,99 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE || 'microcharon/tg-ai-autoreply' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Validate release tag
+        shell: bash
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v1\.(20[0-9]{2})(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])\.([0-9]|[1-9][0-9]+)$ ]] || { echo "Expected v1.YYYYMMDD.N, such as v1.20261207.0" >&2; exit 1; }
+          release_date="${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}"
+          [[ "$(date -u -d "$release_date" +%Y-%m-%d 2>/dev/null)" == "$release_date" ]] || { echo "Invalid release date" >&2; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+
+  publish-image:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: Docker Hub
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Lowercase GHCR owner
+        run: echo "GHCR_OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+      - name: Publish versioned image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ github.ref_name }}
+          tags: |
+            ${{ env.DOCKERHUB_IMAGE }}:${{ github.ref_name }}
+            ghcr.io/${{ env.GHCR_OWNER }}/tg-ai-autoreply:${{ github.ref_name }}
+
+  publish-release:
+    needs: publish-image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Package release
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$GITHUB_REF_NAME"
+          name="tg-ai-autoreply_${version}"
+          mkdir -p dist "$name"
+          cp -r src api scripts deploy package.json package-lock.json tsconfig.json vercel.json \
+            Dockerfile docker-compose.yml .dockerignore .env.example README.md "$name/"
+          tar -czf "dist/$name.tar.gz" "$name"
+          (cd dist && sha256sum "$name.tar.gz" > checksums.txt)
+      - name: Write release notes header
+        run: |
+          {
+            echo "## Docker"
+            echo '```bash'
+            echo "docker pull ${DOCKERHUB_IMAGE}:${GITHUB_REF_NAME}"
+            echo "docker pull ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/tg-ai-autoreply:${GITHUB_REF_NAME}"
+            echo '```'
+          } > notes.md
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file notes.md --generate-notes --verify-tag
