@@ -96,10 +96,12 @@ journalctl -u tg-ai-autoreply -f
 ## 发布（维护者）
 
 - 推送到 `main`：GitHub Actions 检查类型、构建镜像，并把 `latest` 推到 Docker Hub 和 GHCR。
-- 打 tag `v1.YYYYMMDD.N`（如 `v1.20261207.0`）并推送：发布带版本号的镜像，并创建 GitHub Release（附源码包和校验和）。
+- 发版用语义化版本 `vX.Y.Z`，tag 必须和 `package.json` 的 `version` 一致。在 `main` 上执行：
   ```bash
-  git tag v1.20261207.0 && git push origin v1.20261207.0
+  npm version patch -m "chore(release): %s"   # 或 minor / major，会改 package.json、提交并打 tag
+  git push origin main --follow-tags
   ```
+  推送 tag 后会发布镜像 `X.Y.Z`、`X.Y`、`X`（如 `1.2.3`、`1.2`、`1`；`0.x` 不打 `X`），并创建 GitHub Release（附源码包和校验和）。
 
 ## 切换 AI
 
