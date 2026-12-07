@@ -1,0 +1,35 @@
+{
+  "name": "tg-ai-autoreply",
+  "version": "1.0.0",
+  "description": "Telegram Business 聊天自动化：用 AI 代替你自动回复私聊",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=.env src/dev.ts",
+    "start": "tsx --env-file-if-exists=.env src/dev.ts",
+    "typecheck": "tsc",
+    "set-webhook": "tsx --env-file-if-exists=.env scripts/set-webhook.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
+    "@google/genai": "^3.7.0",
+    "@upstash/redis": "^1.41.1",
+    "grammy": "^1.48.0",
+    "mysql2": "^3.26.1",
+    "openai": "^7.71.0",
+    "pg": "^8.23.1",
+    "tsx": "^4.23.15"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "@vercel/node": "^36.0.0",
+    "typescript": "^7.0.2"
+  },
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  }
+}

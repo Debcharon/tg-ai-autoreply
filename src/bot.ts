@@ -1,0 +1,179 @@
+import { Bot, type Context } from "grammy";
+import type { BusinessConnection, Message } from "grammy/types";
+import { config } from "./config.js";
+import { getProvider, type ChatTurn } from "./ai/index.js";
+import { store } from "./store/index.js";
+
+const DAY = 24 * 60 * 60;
+
+interface ConnInfo {
+  ownerId: number;
+  ownerChatId: number;
+  enabled: boolean;
+  canReply: boolean;
+}
+
+// ---------- 存储小工具 ----------
+
+const keys = {
+  conn: (id: string) => `conn:${id}`,
+  history: (connId: string, chatId: number) => `hist:${connId}:${chatId}`,
+  pause: (connId: string, chatId: number) => `pause:${connId}:${chatId}`,
+  globalOff: (ownerId: number) => `off:${ownerId}`,
+  owner: (userId: number) => `owner:${userId}`,
+  update: (id: number) => `upd:${id}`,
+};
+
+function toConnInfo(c: BusinessConnection): ConnInfo {
+  return {
+    ownerId: c.user.id,
+    ownerChatId: c.user_chat_id,
+    enabled: c.is_enabled,
+    canReply: c.rights?.can_reply === true,
+  };
+}
+
+async function getConn(ctx: Context, connId: string): Promise<ConnInfo> {
+  const cached = await store.get<ConnInfo>(keys.conn(connId));
+  if (cached) return cached;
+  // 冷启动或内存存储丢失时，直接向 Telegram 查询
+  const info = toConnInfo(await ctx.api.getBusinessConnection(connId));
+  await store.set(keys.conn(connId), info, 30 * DAY);
+  return info;
+}
+
+async function appendHistory(connId: string, chatId: number, turn: ChatTurn) {
+  const key = keys.history(connId, chatId);
+  const list = (await store.get<ChatTurn[]>(key)) ?? [];
+  list.push(turn);
+  await store.set(key, list.slice(-config.historyLimit), 7 * DAY);
+  return list.slice(-config.historyLimit);
+}
+
+/** 把一条消息转成给 AI 看的文字；非文字消息用占位描述 */
+function messageText(m: Message): string | undefined {
+  if (m.text) return m.text;
+  const cap = m.caption ? `：${m.caption}` : "";
+  if (m.photo) return `[图片${cap}]`;
+  if (m.sticker) return `[贴纸 ${m.sticker.emoji ?? ""}]`;
+  if (m.voice) return "[语音消息]";
+  if (m.video || m.video_note) return `[视频${cap}]`;
+  if (m.document) return `[文件 ${m.document.file_name ?? ""}${cap}]`;
+  if (m.location) return "[位置]";
+  return undefined;
+}
+
+function isExcluded(chat: Message["chat"]): boolean {
+  const ids = [String(chat.id), ("username" in chat && chat.username?.toLowerCase()) || ""].filter(Boolean);
+  if (config.onlyChats.length && !ids.some((i) => config.onlyChats.includes(i))) return true;
+  return ids.some((i) => config.excludeChats.includes(i));
+}
+
+// ---------- 机器人 ----------
+
+export function createBot(token = config.botToken) {
+  if (!token) throw new Error("缺少 BOT_TOKEN");
+  const bot = new Bot(token, process.env.BOT_INFO ? { botInfo: JSON.parse(process.env.BOT_INFO) } : undefined);
+
+  // 去重：Telegram 在 webhook 超时后会重发同一个 update
+  bot.use(async (ctx, next) => {
+    if (await store.setIfAbsent(keys.update(ctx.update.update_id), DAY)) await next();
+  });
+
+  // 1) 你在 Telegram 设置里连接/断开/修改机器人权限时
+  bot.on("business_connection", async (ctx) => {
+    const c = ctx.businessConnection;
+    const info = toConnInfo(c);
+    await store.set(keys.conn(c.id), info, 30 * DAY);
+    await store.set(keys.owner(info.ownerId), true, 365 * DAY);
+
+    const note = !info.enabled
+      ? "已断开连接，自动回复停止。"
+      : info.canReply
+        ? `已连接 ✅ 现在会用 ${config.provider} 自动回复你的私聊。\n\n在这里发 /off 暂停全部自动回复，/on 恢复，/status 查看状态。`
+        : "已连接，但没有给机器人「回复消息」的权限，请在 设置 → Telegram Business → 聊天机器人 里打开。";
+    await ctx.api.sendMessage(info.ownerChatId, note).catch(() => {});
+  });
+
+  // 2) 你的私聊里来了新消息（包括你自己发的）
+  bot.on("business_message", async (ctx) => {
+    const msg = ctx.businessMessage;
+    const connId = msg.business_connection_id;
+    if (!connId) return;
+    const chatId = msg.chat.id;
+    const conn = await getConn(ctx, connId);
+    const text = messageText(msg);
+
+    // 机器人自己代发的消息：已经记录过了
+    if (msg.sender_business_bot) return;
+
+    // 你本人手动回复：记进历史，并让机器人在这个聊天里暂停一段时间
+    if (msg.from?.id === conn.ownerId) {
+      if (text) await appendHistory(connId, chatId, { role: "assistant", text });
+      if (config.ownerTakeoverMinutes > 0)
+        await store.set(keys.pause(connId, chatId), true, config.ownerTakeoverMinutes * 60);
+      return;
+    }
+
+    if (!text) return;
+    const history = await appendHistory(connId, chatId, { role: "user", text });
+
+    if (!conn.enabled || !conn.canReply) return;
+    if (isExcluded(msg.chat)) return;
+    if (await store.get(keys.globalOff(conn.ownerId))) return;
+    if (await store.get(keys.pause(connId, chatId))) return;
+
+    await ctx.replyWithChatAction("typing").catch(() => {});
+
+    let reply: string;
+    try {
+      reply = await getProvider().generate({
+        system: config.persona + contextLine(msg),
+        history,
+        maxTokens: config.maxReplyTokens,
+      });
+    } catch (err) {
+      console.error("[ai] 生成失败", err);
+      return; // 出错就不回，避免发出奇怪的内容
+    }
+    if (!reply) return;
+
+    await ctx.reply(reply); // grammY 会自动带上 business_connection_id
+    await appendHistory(connId, chatId, { role: "assistant", text: reply });
+  });
+
+  // 3) 你直接和机器人私聊：开关命令
+  const ownerOnly = async (ctx: Context) => !!ctx.from && !!(await store.get(keys.owner(ctx.from.id)));
+
+  bot.command("off", async (ctx) => {
+    if (!(await ownerOnly(ctx))) return;
+    await store.set(keys.globalOff(ctx.from!.id), true);
+    await ctx.reply("已暂停全部自动回复。发 /on 恢复。");
+  });
+  bot.command("on", async (ctx) => {
+    if (!(await ownerOnly(ctx))) return;
+    await store.del(keys.globalOff(ctx.from!.id));
+    await ctx.reply("自动回复已开启。");
+  });
+  bot.command(["status", "start"], async (ctx) => {
+    if (!(await ownerOnly(ctx))) {
+      await ctx.reply("请在 Telegram 设置 → Telegram Business → 聊天机器人 里连接我。");
+      return;
+    }
+    const off = await store.get(keys.globalOff(ctx.from!.id));
+    await ctx.reply(
+      `自动回复：${off ? "已暂停" : "开启中"}\nAI：${config.provider}\n` +
+        `排除名单：${config.excludeChats.join(", ") || "无"}\n` +
+        `手动回复后暂停：${config.ownerTakeoverMinutes} 分钟`,
+    );
+  });
+
+  bot.catch((err) => console.error("[bot] 处理出错", err.error));
+  return bot;
+}
+
+function contextLine(msg: Message): string {
+  const name = [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(" ");
+  const now = new Date().toLocaleString("zh-CN", { timeZone: process.env.TZ_DISPLAY || "Asia/Shanghai" });
+  return `\n\n当前对方：${name || "未知"}${msg.from?.username ? ` (@${msg.from.username})` : ""}\n当前时间：${now}`;
+}

@@ -1,0 +1,12 @@
+# 用法：cp .env.example .env（填好），然后 docker compose up -d
+# 查看日志：docker compose logs -f
+services:
+  bot:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/app/data            # SQLite 数据文件存在宿主机 ./data 里
+    extra_hosts:
+      # 数据库装在宿主机上时，DATABASE_URL 里的主机名写 host.docker.internal
+      - "host.docker.internal:host-gateway"

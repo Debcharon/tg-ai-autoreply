@@ -1,0 +1,23 @@
+# systemd 服务（不用 Docker 时）。
+# 1) 代码放在 /opt/tg-ai-autoreply，执行 npm ci --omit=dev，并写好 .env
+# 2) sudo cp deploy/tg-ai-autoreply.service /etc/systemd/system/
+# 3) sudo systemctl daemon-reload && sudo systemctl enable --now tg-ai-autoreply
+# 查看日志：journalctl -u tg-ai-autoreply -f
+[Unit]
+Description=Telegram AI auto-reply bot
+After=network-online.target mysql.service mariadb.service postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 改成你服务器上的用户
+User=www-data
+WorkingDirectory=/opt/tg-ai-autoreply
+Environment=NODE_ENV=production
+Environment=NODE_OPTIONS=--disable-warning=ExperimentalWarning
+ExecStart=/usr/bin/env npm start
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
