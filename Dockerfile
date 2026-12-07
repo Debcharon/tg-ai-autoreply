@@ -1,4 +1,4 @@
-FROM node:22-slim
+FROM node:26-slim
 ARG VERSION=dev
 LABEL org.opencontainers.image.source="https://github.com/Debcharon/tg-ai-autoreply" \
       org.opencontainers.image.description="Telegram Business AI 自动回复机器人" \
