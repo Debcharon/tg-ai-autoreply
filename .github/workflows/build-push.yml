@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+# Cancel superseded runs on the same ref so an older build can never
+# finish last and overwrite the newer `latest` image.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   # Docker Hub 镜像名，可在仓库 Settings → Variables 里用 DOCKERHUB_IMAGE 覆盖
   DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE || 'microcharon/tg-ai-autoreply' }}
