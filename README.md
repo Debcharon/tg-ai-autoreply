@@ -95,13 +95,12 @@ journalctl -u tg-ai-autoreply -f
 
 ## 发布（维护者）
 
+版本号用语义化版本 `vX.Y.Z`，由 [release-please](https://github.com/googleapis/release-please) 根据提交信息自动决定，不用手动改：
+
 - 推送到 `main`：GitHub Actions 检查类型、构建镜像，并把 `latest` 推到 Docker Hub 和 GHCR。
-- 发版用语义化版本 `vX.Y.Z`，tag 必须和 `package.json` 的 `version` 一致。在 `main` 上执行：
-  ```bash
-  npm version patch -m "chore(release): %s"   # 或 minor / major，会改 package.json、提交并打 tag
-  git push origin main --follow-tags
-  ```
-  推送 tag 后会发布镜像 `X.Y.Z`、`X.Y`、`X`（如 `1.2.3`、`1.2`、`1`；`0.x` 不打 `X`），并创建 GitHub Release（附源码包和校验和）。
+- 同时 release-please 会维护一个「Release PR」：`fix:` 升补丁号，`feat:` 升次版本号，`feat!:` 或 `BREAKING CHANGE` 升主版本号（1.0 之前只升次版本号），并自动更新 `package.json` 和 `CHANGELOG.md`。`docs` / `ci` / `chore` 之类的提交不会触发发版。
+- 合并 Release PR 后自动打 tag、创建 GitHub Release，发布镜像 `X.Y.Z`、`X.Y`、`X`（如 `1.2.3`、`1.2`、`1`；`0.x` 不打 `X`），并附上源码包和校验和。
+- Dependabot 的依赖更新用 `fix(deps):`，所以会自动带出补丁版本；Actions 的更新用 `ci(deps):`，不触发发版。
 
 ## 切换 AI
 
