@@ -1,6 +1,11 @@
-FROM node:22-slim
+FROM node:26-slim
+ARG VERSION=dev
+LABEL org.opencontainers.image.source="https://github.com/Debcharon/tg-ai-autoreply" \
+      org.opencontainers.image.description="Telegram Business AI 自动回复机器人" \
+      org.opencontainers.image.version="${VERSION}"
 WORKDIR /app
-ENV NODE_ENV=production \
+ENV APP_VERSION=${VERSION} \
+    NODE_ENV=production \
     NODE_OPTIONS=--disable-warning=ExperimentalWarning \
     SQLITE_PATH=/app/data/bot.db
 COPY package.json package-lock.json ./

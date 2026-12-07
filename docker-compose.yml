@@ -2,7 +2,9 @@
 # 查看日志：docker compose logs -f
 services:
   bot:
-    build: .
+    # 直接用发布好的镜像（推荐），或者注释掉 image 用 build: . 从源码构建
+    image: microcharon/tg-ai-autoreply:latest
+    # build: .
     restart: unless-stopped
     env_file: .env
     volumes:

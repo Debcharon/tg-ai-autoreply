@@ -14,7 +14,7 @@
 1. **Telegram Premium**：只有 Premium 账号才能连接聊天机器人。
 2. 在 [@BotFather](https://t.me/BotFather) 创建机器人，拿到 token；然后 `/mybots` → 选你的机器人 → **Bot Settings → Business Mode → 打开**。
 3. 一个 AI 的 API key（Gemini 在 https://aistudio.google.com/apikey 申请）。
-4. Node.js 22.13 或更高（用了 Node 内置的 SQLite）；用 Docker 部署则不需要装 Node。
+4. Node.js 26 LTS（推荐，最低 22.13，因为用了 Node 内置的 SQLite）；用 Docker 部署则不需要装 Node。
 
 ## 本地运行
 
@@ -50,8 +50,12 @@ GRANT ALL ON tgbot.* TO 'tgbot'@'%';
 
 ### 方式一：Docker
 
+镜像已发布（amd64 / arm64）：`microcharon/tg-ai-autoreply`（Docker Hub）和 `ghcr.io/debcharon/tg-ai-autoreply`。
+`latest` 跟随 main 分支，版本号标签跟随 Release。只需要 `docker-compose.yml` 和 `.env` 两个文件：
+
 ```bash
 cp .env.example .env      # 填 BOT_TOKEN、GEMINI_API_KEY，选 STORE
+docker compose pull
 docker compose up -d
 docker compose logs -f    # 看到「机器人已启动」就行
 ```
@@ -88,6 +92,15 @@ journalctl -u tg-ai-autoreply -f
 5. 想回到本地调试时直接 `npm run dev`，它会自动删除 webhook。
 
 > AWS Lambda 也可以：`webhookCallback(bot, "aws-lambda-async")` 换个适配器即可，逻辑都在 `src/bot.ts`。
+
+## 发布（维护者）
+
+版本号用语义化版本 `vX.Y.Z`，由 [release-please](https://github.com/googleapis/release-please) 根据提交信息自动决定，不用手动改：
+
+- 推送到 `main`：GitHub Actions 检查类型、构建镜像，并把 `latest` 推到 Docker Hub 和 GHCR。
+- 同时 release-please 会维护一个「Release PR」：`fix:` 升补丁号，`feat:` 升次版本号，`feat!:` 或 `BREAKING CHANGE` 升主版本号（1.0 之前只升次版本号），并自动更新 `package.json` 和 `CHANGELOG.md`。`docs` / `ci` / `chore` 之类的提交不会触发发版。
+- 合并 Release PR 后自动打 tag、创建 GitHub Release，发布镜像 `X.Y.Z`、`X.Y`、`X`（如 `1.2.3`、`1.2`、`1`；`0.x` 不打 `X`），并附上源码包和校验和。
+- Dependabot 的依赖更新用 `fix(deps):`，所以会自动带出补丁版本；Actions 的更新用 `ci(deps):`，不触发发版。
 
 ## 切换 AI
 
