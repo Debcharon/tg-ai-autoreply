@@ -21,6 +21,7 @@ const keys = {
   history: (connId: string, chatId: number) => `hist:${connId}:${chatId}`,
   pause: (connId: string, chatId: number) => `pause:${connId}:${chatId}`,
   globalOff: (ownerId: number) => `off:${ownerId}`,
+  ownerReply: (connId: string, chatId: number) => `ownerreply:${connId}:${chatId}`,
   update: (id: number) => `upd:${id}`,
 };
 
@@ -84,6 +85,15 @@ function isExcluded(chat: Message["chat"]): boolean {
 }
 
 const isOwner = (userId?: number) => userId !== undefined && config.ownerIds.includes(String(userId));
+
+/** 主人是否已关闭自动回复、暂停了这个聊天，或已经亲自回复了这条消息 */
+async function ownerBlocks(connId: string, ownerId: number, msg: Message): Promise<boolean> {
+  if (await store.get(keys.globalOff(ownerId))) return true;
+  if (await store.get(keys.pause(connId, msg.chat.id))) return true;
+  // 同一聊天里 message_id 递增，比它大说明主人是在这条消息之后回复的
+  const repliedAt = await store.get<number>(keys.ownerReply(connId, msg.chat.id));
+  return repliedAt !== null && repliedAt > msg.message_id;
+}
 
 /**
  * 同一聊天里对方的消息按顺序处理；主人的消息单独排队，
@@ -149,9 +159,10 @@ export function createBot(token = config.botToken) {
 
     // 你本人手动回复：记进历史，并让机器人在这个聊天里暂停一段时间
     if (msg.from?.id === conn.ownerId) {
-      if (text) await appendHistory(connId, chatId, { role: "assistant", text });
+      await store.set(keys.ownerReply(connId, chatId), msg.message_id, DAY);
       if (config.ownerTakeoverMinutes > 0)
         await store.set(keys.pause(connId, chatId), true, config.ownerTakeoverMinutes * 60);
+      if (text) await appendHistory(connId, chatId, { role: "assistant", text });
       return;
     }
 
@@ -160,8 +171,7 @@ export function createBot(token = config.botToken) {
 
     if (!conn.enabled || !conn.canReply) return;
     if (isExcluded(msg.chat)) return;
-    if (await store.get(keys.globalOff(conn.ownerId))) return;
-    if (await store.get(keys.pause(connId, chatId))) return;
+    if (await ownerBlocks(connId, conn.ownerId, msg)) return;
 
     await ctx.replyWithChatAction("typing").catch(() => {});
 
@@ -177,6 +187,8 @@ export function createBot(token = config.botToken) {
       return; // 出错就不回，避免发出奇怪的内容
     }
     if (!reply) return;
+    // 生成要花几秒，期间主人可能已经亲自回复或发了 /off
+    if (await ownerBlocks(connId, conn.ownerId, msg)) return;
 
     await ctx.reply(reply); // grammY 会自动带上 business_connection_id
     await appendHistory(connId, chatId, { role: "assistant", text: reply });
