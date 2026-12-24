@@ -47,6 +47,10 @@ export const config = {
     model: env("CLAUDE_MODEL", "claude-haiku-5-5"),
   },
 
+  // 允许 AI 联网搜索（搜索要另外计费）；开启后只在需要时搜索，回复末尾附来源链接
+  webSearch: ["on", "true", "1"].includes(env("WEB_SEARCH").toLowerCase()),
+  timeZone: env("TZ_DISPLAY", "Asia/Shanghai") || "Asia/Shanghai",
+
   // 主人的语气设定（system prompt）
   persona: env("PERSONA_PROMPT") || DEFAULT_PERSONA,
   // 发给 AI 的最近消息条数
