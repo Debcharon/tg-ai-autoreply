@@ -13,21 +13,21 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.17.0",
-    "@google/genai": "^3.7.0",
+    "@anthropic-ai/sdk": "^1.23.0",
+    "@google/genai": "^3.12.0",
     "@grammyjs/runner": "^2.0.3",
     "@upstash/redis": "^1.41.1",
     "grammy": "^1.48.0",
-    "mysql2": "^3.26.1",
-    "openai": "^7.71.0",
+    "mysql2": "^3.27.0",
+    "openai": "^7.80.0",
     "pg": "^8.23.1",
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.16"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "@vercel/node": "^39.0.1",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "type": "module",
   "private": true,
