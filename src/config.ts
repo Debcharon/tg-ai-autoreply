@@ -27,6 +27,8 @@ const DEFAULT_PERSONA = `你在代替 Telegram 账号的主人回复私聊消息
 export const config = {
   botToken: env("BOT_TOKEN"),
   webhookSecret: env("WEBHOOK_SECRET"),
+  // 主人的 Telegram 数字 ID（多个用逗号分隔）。只有这些账号能使用机器人；留空则不回复任何人
+  ownerIds: list("OWNER_ID"),
 
   provider: (env("AI_PROVIDER", "gemini").toLowerCase() as ProviderName),
 

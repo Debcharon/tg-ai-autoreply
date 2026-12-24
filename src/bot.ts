@@ -20,7 +20,6 @@ const keys = {
   history: (connId: string, chatId: number) => `hist:${connId}:${chatId}`,
   pause: (connId: string, chatId: number) => `pause:${connId}:${chatId}`,
   globalOff: (ownerId: number) => `off:${ownerId}`,
-  owner: (userId: number) => `owner:${userId}`,
   update: (id: number) => `upd:${id}`,
 };
 
@@ -69,10 +68,16 @@ function isExcluded(chat: Message["chat"]): boolean {
   return ids.some((i) => config.excludeChats.includes(i));
 }
 
+const isOwner = (userId?: number) => userId !== undefined && config.ownerIds.includes(String(userId));
+
 // ---------- 机器人 ----------
 
 export function createBot(token = config.botToken) {
   if (!token) throw new Error("缺少 BOT_TOKEN");
+  const badId = config.ownerIds.find((id) => !/^\d+$/.test(id));
+  if (badId) throw new Error(`OWNER_ID 必须是数字 ID，不能是用户名：${badId}`);
+  if (!config.ownerIds.length)
+    console.warn("[bot] 没有设置 OWNER_ID，不会自动回复任何消息。给机器人发 /start 可以查到你的 ID。");
   const bot = new Bot(token, process.env.BOT_INFO ? { botInfo: JSON.parse(process.env.BOT_INFO) } : undefined);
 
   // 去重：Telegram 在 webhook 超时后会重发同一个 update
@@ -83,9 +88,12 @@ export function createBot(token = config.botToken) {
   // 1) 你在 Telegram 设置里连接/断开/修改机器人权限时
   bot.on("business_connection", async (ctx) => {
     const c = ctx.businessConnection;
+    if (!isOwner(c.user.id)) {
+      console.warn(`[bot] 忽略非主人账号的连接：${c.user.id}`);
+      return;
+    }
     const info = toConnInfo(c);
     await store.set(keys.conn(c.id), info, 30 * DAY);
-    await store.set(keys.owner(info.ownerId), true, 365 * DAY);
 
     const note = !info.enabled
       ? "已断开连接，自动回复停止。"
@@ -102,6 +110,7 @@ export function createBot(token = config.botToken) {
     if (!connId) return;
     const chatId = msg.chat.id;
     const conn = await getConn(ctx, connId);
+    if (!isOwner(conn.ownerId)) return; // 别人把机器人连到了自己的账号
     const text = messageText(msg);
 
     // 机器人自己代发的消息：已经记录过了
@@ -143,23 +152,23 @@ export function createBot(token = config.botToken) {
   });
 
   // 3) 你直接和机器人私聊：开关命令
-  const ownerOnly = async (ctx: Context) => !!ctx.from && !!(await store.get(keys.owner(ctx.from.id)));
-
   bot.command("off", async (ctx) => {
-    if (!(await ownerOnly(ctx))) return;
+    if (!isOwner(ctx.from?.id)) return;
     await store.set(keys.globalOff(ctx.from!.id), true);
     await ctx.reply("已暂停全部自动回复。发 /on 恢复。");
   });
   bot.command("on", async (ctx) => {
-    if (!(await ownerOnly(ctx))) return;
+    if (!isOwner(ctx.from?.id)) return;
     await store.del(keys.globalOff(ctx.from!.id));
     await ctx.reply("自动回复已开启。");
   });
   bot.command(["status", "start"], async (ctx) => {
-    if (!(await ownerOnly(ctx))) {
-      await ctx.reply("请在 Telegram 设置 → Telegram Business → 聊天机器人 里连接我。");
+    // 还没配置主人时，告诉对方自己的 ID，方便填写 OWNER_ID
+    if (!config.ownerIds.length) {
+      await ctx.reply(`你的 Telegram ID：${ctx.from?.id}\n如果你是机器人的主人，请把它填到 OWNER_ID 并重启。`);
       return;
     }
+    if (!isOwner(ctx.from?.id)) return;
     const off = await store.get(keys.globalOff(ctx.from!.id));
     await ctx.reply(
       `自动回复：${off ? "已暂停" : "开启中"}\nAI：${config.provider}\n` +
