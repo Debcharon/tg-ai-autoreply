@@ -46,10 +46,14 @@ async function getConn(ctx: Context, connId: string): Promise<ConnInfo> {
 // 同一聊天的历史是「读出 → 追加 → 写回」，并发时要排队，否则会互相覆盖
 const historyLocks = new Map<string, Promise<unknown>>();
 
-function appendHistory(connId: string, chatId: number, turn: ChatTurn): Promise<ChatTurn[]> {
+/** 历史里的一条；主人亲自发的会带上 message_id，用来判断先后 */
+type StoredTurn = ChatTurn & { ownerMessageId?: number };
+
+/** beforeId：对方消息的 message_id，会插到主人在它之后发的回复前面 */
+function appendHistory(connId: string, chatId: number, turn: StoredTurn, beforeId?: number): Promise<StoredTurn[]> {
   const key = keys.history(connId, chatId);
   const prev = historyLocks.get(key) ?? Promise.resolve();
-  const task = prev.catch(() => {}).then(() => writeHistory(key, turn));
+  const task = prev.catch(() => {}).then(() => writeHistory(key, turn, beforeId));
   historyLocks.set(key, task);
   const release = () => {
     if (historyLocks.get(key) === task) historyLocks.delete(key);
@@ -58,9 +62,11 @@ function appendHistory(connId: string, chatId: number, turn: ChatTurn): Promise<
   return task;
 }
 
-async function writeHistory(key: string, turn: ChatTurn) {
-  const list = (await store.get<ChatTurn[]>(key)) ?? [];
-  list.push(turn);
+async function writeHistory(key: string, turn: StoredTurn, beforeId = Infinity) {
+  const list = (await store.get<StoredTurn[]>(key)) ?? [];
+  // 主人的消息不排队，可能比更早的对方消息先记录
+  const i = list.findIndex((t) => (t.ownerMessageId ?? 0) > beforeId);
+  list.splice(i < 0 ? list.length : i, 0, turn);
   await store.set(key, list.slice(-config.historyLimit), 7 * DAY);
   return list.slice(-config.historyLimit);
 }
@@ -166,12 +172,12 @@ export function createBot(token = config.botToken) {
       await store.set(keys.ownerReply(connId, chatId), msg.message_id, DAY);
       if (config.ownerTakeoverMinutes > 0)
         await store.set(keys.pause(connId, chatId), true, config.ownerTakeoverMinutes * 60);
-      if (text) await appendHistory(connId, chatId, { role: "assistant", text });
+      if (text) await appendHistory(connId, chatId, { role: "assistant", text, ownerMessageId: msg.message_id });
       return;
     }
 
     if (!text) return;
-    const history = await appendHistory(connId, chatId, { role: "user", text });
+    const history = await appendHistory(connId, chatId, { role: "user", text }, msg.message_id);
 
     if (!conn.enabled || !conn.canReply) return;
     if (isExcluded(msg.chat)) return;

@@ -96,6 +96,12 @@ function command(from: number, text: string) {
   } as any;
 }
 
+/** 当前聊天的历史，写成「角色:文字」方便比较 */
+async function history() {
+  const list = (await store.get<{ role: string; text: string }[]>(`hist:mine:${chat}`)) ?? [];
+  return list.map((t) => `${t.role}:${t.text}`);
+}
+
 beforeEach(async () => {
   sent = [];
   aiCalls = 0;
@@ -155,12 +161,23 @@ for (const minutes of [30, 0]) {
     await bot.handleUpdate(message(chat, chat, "问题"));
     assert.equal(aiCalls, 1);
     assert.deepEqual(sent, []);
-    assert.deepEqual(await store.get(`hist:mine:${chat}`), [
-      { role: "user", text: "问题" },
-      { role: "assistant", text: "我来说" },
-    ]);
+    assert.deepEqual(await history(), ["user:问题", "assistant:我来说"]);
   });
 }
+
+test("主人的回复先被处理时，历史仍按消息先后保存", async () => {
+  config.ownerTakeoverMinutes = 0;
+  let queued!: Promise<void>;
+  onGenerate = async (text) => {
+    if (text !== "A") return;
+    queued = bot.handleUpdate(message(chat, chat, "B")); // 排在 A 后面
+    await bot.handleUpdate(message(chat, OWNER, "C"));
+  };
+  await bot.handleUpdate(message(chat, chat, "A"));
+  await queued;
+  assert.deepEqual(sent, []);
+  assert.deepEqual(await history(), ["user:A", "user:B", "assistant:C"]);
+});
 
 test("暂停设为 0 时，主人回复之后的新消息仍会自动回复", async () => {
   config.ownerTakeoverMinutes = 0;
