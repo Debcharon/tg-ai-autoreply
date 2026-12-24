@@ -46,12 +46,17 @@ export class ClaudeProvider implements AIProvider {
       if (res.stop_reason !== "pause_turn") break;
       messages.push({ role: "assistant", content: res.content });
     }
-    // 只取最后一次搜索之后的文字，前面的是“我来搜一下”之类的过程
-    const lastTool = content.map((b) => b.type !== "text").lastIndexOf(true);
-    const texts = content.slice(lastTool + 1).filter((b) => b.type === "text");
-    const urls = texts.flatMap((b) =>
-      (b.citations ?? []).flatMap((c) => (c.type === "web_search_result_location" ? [c.url] : [])),
-    );
-    return { text: texts.map((b) => b.text).join("").trim(), sources: toSources(urls) };
+    // 按搜索把文字分段。最后一段是结论；前面的段落有引用才是回答，没有引用的是“我来搜一下”之类的过程
+    const segments: Anthropic.TextBlock[][] = [[]];
+    for (const block of content) {
+      if (block.type === "text") segments.at(-1)!.push(block);
+      else if (segments.at(-1)!.length) segments.push([]);
+    }
+    const kept = segments.filter((s, i) => i === segments.length - 1 || s.some((b) => b.citations?.length));
+    const urls = kept
+      .flat()
+      .flatMap((b) => (b.citations ?? []).flatMap((c) => (c.type === "web_search_result_location" ? [c.url] : [])));
+    const text = kept.map((s) => s.map((b) => b.text).join("").trim()).filter(Boolean).join("\n");
+    return { text, sources: toSources(urls) };
   }
 }

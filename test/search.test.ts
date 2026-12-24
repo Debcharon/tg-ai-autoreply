@@ -119,6 +119,39 @@ test("Claude：pause_turn 后继续，只取搜索之后的文字", async () => 
   assert.deepEqual(requests[1].body.messages.at(-1), { role: "assistant", content: paused });
 });
 
+test("Claude：两次搜索之间的回答和来源都保留，搜索过程不保留", async () => {
+  config.provider = "claude";
+  const search = (id: string) => [
+    { type: "server_tool_use", id, name: "web_search", input: { query: "q" } },
+    { type: "web_search_tool_result", tool_use_id: id, content: [] },
+  ];
+  const cited = (text: string, url: string) => ({
+    type: "text",
+    text,
+    citations: [{ type: "web_search_result_location", url, title: "t", cited_text: "c", encrypted_index: "x" }],
+  });
+  respond = () => ({
+    json: {
+      content: [
+        { type: "text", text: "我来搜一下" },
+        ...search("s1"),
+        { type: "text", text: "上海" },
+        cited("晴天", "https://a.com/1"),
+        ...search("s2"),
+        cited("北京下雪", "https://b.com/2"),
+      ],
+      stop_reason: "end_turn",
+    },
+  });
+  assert.deepEqual(await generateReply(input), {
+    text: "上海晴天\n北京下雪",
+    sources: [
+      { title: "a.com", url: "https://a.com/1" },
+      { title: "b.com", url: "https://b.com/2" },
+    ],
+  });
+});
+
 test("OpenAI：走 Responses API，去掉正文里的 Markdown 链接", async () => {
   const link = "https://a.com/1?utm_source=openai";
   respond = () => ({
