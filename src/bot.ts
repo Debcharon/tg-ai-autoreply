@@ -1,8 +1,8 @@
 import { sequentialize } from "@grammyjs/runner";
 import { Bot, type Context } from "grammy";
-import type { BusinessConnection, Message } from "grammy/types";
+import type { BusinessConnection, Message, MessageEntity } from "grammy/types";
 import { config } from "./config.js";
-import { getProvider, type ChatTurn } from "./ai/index.js";
+import { generateReply, type ChatTurn, type GenerateResult, type Source } from "./ai/index.js";
 import { store } from "./store/index.js";
 
 const DAY = 24 * 60 * 60;
@@ -186,9 +186,9 @@ export function createBot(token = config.botToken) {
 
     await ctx.replyWithChatAction("typing").catch(() => {});
 
-    let reply: string;
+    let reply: GenerateResult;
     try {
-      reply = await getProvider().generate({
+      reply = await generateReply({
         system: config.persona + contextLine(msg),
         history,
         maxTokens: config.maxReplyTokens,
@@ -197,12 +197,14 @@ export function createBot(token = config.botToken) {
       console.error("[ai] 生成失败", err);
       return; // 出错就不回，避免发出奇怪的内容
     }
-    if (!reply) return;
+    if (!reply.text) return;
     // 生成要花几秒，期间主人可能已经亲自回复或发了 /off
     if (await ownerBlocks(connId, conn.ownerId, msg)) return;
 
-    await ctx.reply(reply); // grammY 会自动带上 business_connection_id
-    await appendHistory(connId, chatId, { role: "assistant", text: reply });
+    // grammY 会自动带上 business_connection_id
+    for (const { text: body, entities } of toMessages(reply.text, reply.sources))
+      await ctx.reply(body, entities.length ? { entities, link_preview_options: { is_disabled: true } } : undefined);
+    await appendHistory(connId, chatId, { role: "assistant", text: reply.text });
   });
 
   // 3) 你直接和机器人私聊：开关命令
@@ -235,8 +237,47 @@ export function createBot(token = config.botToken) {
   return bot;
 }
 
+const MAX_MESSAGE_LENGTH = 4096; // Telegram 单条消息的上限
+
+interface OutgoingMessage {
+  text: string;
+  entities: MessageEntity[];
+}
+
+/**
+ * 把回复拆成 Telegram 能发出的消息，太长就分多条。
+ * 联网搜索时在末尾附上可点击的来源（各家 AI 都要求展示），放不下就单独发一条。
+ */
+export function toMessages(text: string, sources: Source[]): OutgoingMessage[] {
+  const messages: OutgoingMessage[] = [];
+  while (text.length > MAX_MESSAGE_LENGTH) {
+    // 尽量在换行处断开；没有合适的换行就硬切，但不切开 emoji
+    let end = text.lastIndexOf("\n", MAX_MESSAGE_LENGTH);
+    if (end < MAX_MESSAGE_LENGTH / 2) end = MAX_MESSAGE_LENGTH;
+    if (/[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+    messages.push({ text: text.slice(0, end), entities: [] });
+    text = text.slice(end).trimStart();
+  }
+  if (text) messages.push({ text, entities: [] });
+  if (!sources.length) return messages;
+
+  // 限制数量和标题长度，保证来源本身不会超过一条消息
+  const shown = sources.slice(0, 50).map(({ title, url }) => ({ title: [...title].slice(0, 30).join(""), url }));
+  const block = "来源：" + shown.map((s) => s.title).join("、");
+  let last = messages.at(-1);
+  if (last && last.text.length + 2 + block.length <= MAX_MESSAGE_LENGTH) last.text += "\n\n";
+  else messages.push((last = { text: "", entities: [] }));
+  let offset = last.text.length + "来源：".length;
+  last.text += block;
+  for (const { title, url } of shown) {
+    last.entities.push({ type: "text_link", offset, length: title.length, url });
+    offset += title.length + 1;
+  }
+  return messages;
+}
+
 function contextLine(msg: Message): string {
   const name = [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(" ");
-  const now = new Date().toLocaleString("zh-CN", { timeZone: process.env.TZ_DISPLAY || "Asia/Shanghai" });
+  const now = new Date().toLocaleString("zh-CN", { timeZone: config.timeZone });
   return `\n\n当前对方：${name || "未知"}${msg.from?.username ? ` (@${msg.from.username})` : ""}\n当前时间：${now}`;
 }

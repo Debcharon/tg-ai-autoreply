@@ -3,6 +3,7 @@
 把这个机器人连接到你自己的 Telegram 账号后，别人私聊你时，它会用 AI 以你的口吻自动回复。
 
 - AI 可切换：**Gemini（默认）**、OpenAI 及所有 OpenAI 兼容接口（DeepSeek、通义千问、OpenRouter、Ollama…）、Claude。改 `AI_PROVIDER` 即可。
+- 可选联网搜索（`WEB_SEARCH=on`），需要最新信息时自动查，并附上来源。
 - 带最近聊天记录作为上下文，可自定义语气（`PERSONA_PROMPT`）。
 - 排除名单 / 白名单；你亲自回复后该聊天自动暂停一段时间，避免抢话。
 - 只为 `OWNER_ID` 指定的账号工作，别人连接你的机器人不会生效。
@@ -112,6 +113,21 @@ journalctl -u tg-ai-autoreply -f
 | `gemini` | `GEMINI_API_KEY`、`GEMINI_MODEL` | 默认 |
 | `openai` | `OPENAI_API_KEY`、`OPENAI_MODEL`、`OPENAI_BASE_URL` | 改 base URL 可接 DeepSeek 等 |
 | `claude` | `ANTHROPIC_API_KEY`、`CLAUDE_MODEL` | |
+
+## 联网搜索
+
+默认关闭，设 `WEB_SEARCH=on` 开启。AI 自己判断要不要搜，闲聊一般不会搜；搜过的回复末尾会附上可点击的来源。
+
+| AI_PROVIDER | 搜索费用（另加 token 费用，以官网为准） | 限制 |
+|---|---|---|
+| `gemini` | 每月 5000 次免费，之后 $14 / 1000 次 | 免费层不支持，要付费账号；不能限制单条回复的搜索次数 |
+| `openai` | $10 / 1000 次 | 只支持官方接口，设了 `OPENAI_BASE_URL` 时不会搜索 |
+| `claude` | $10 / 1000 次 | |
+
+- 任何能给你发私聊的人都可能触发搜索，建议在 AI 平台设置消费上限。
+- 搜索失败时会退回普通回复，日志里有 `联网搜索失败`。
+- 开启后单条回复的输出上限至少是 2048 token（搜索过程也占用），`MAX_REPLY_TOKENS` 更大时以它为准。
+- Google 条款要求原样展示它的搜索建议组件，Telegram 里做不到，这里用 Google 搜索链接代替。用 Gemini 搜索前请自行确认能否接受。
 
 ## 注意事项
 
