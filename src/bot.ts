@@ -1,3 +1,4 @@
+import { sequentialize } from "@grammyjs/runner";
 import { Bot, type Context } from "grammy";
 import type { BusinessConnection, Message } from "grammy/types";
 import { config } from "./config.js";
@@ -41,8 +42,22 @@ async function getConn(ctx: Context, connId: string): Promise<ConnInfo> {
   return info;
 }
 
-async function appendHistory(connId: string, chatId: number, turn: ChatTurn) {
+// 同一聊天的历史是「读出 → 追加 → 写回」，并发时要排队，否则会互相覆盖
+const historyLocks = new Map<string, Promise<unknown>>();
+
+function appendHistory(connId: string, chatId: number, turn: ChatTurn): Promise<ChatTurn[]> {
   const key = keys.history(connId, chatId);
+  const prev = historyLocks.get(key) ?? Promise.resolve();
+  const task = prev.catch(() => {}).then(() => writeHistory(key, turn));
+  historyLocks.set(key, task);
+  const release = () => {
+    if (historyLocks.get(key) === task) historyLocks.delete(key);
+  };
+  task.then(release, release);
+  return task;
+}
+
+async function writeHistory(key: string, turn: ChatTurn) {
   const list = (await store.get<ChatTurn[]>(key)) ?? [];
   list.push(turn);
   await store.set(key, list.slice(-config.historyLimit), 7 * DAY);
@@ -70,6 +85,20 @@ function isExcluded(chat: Message["chat"]): boolean {
 
 const isOwner = (userId?: number) => userId !== undefined && config.ownerIds.includes(String(userId));
 
+/**
+ * 同一聊天里对方的消息按顺序处理；主人的消息单独排队，
+ * 这样 AI 还在生成时主人的回复也能立刻生效。
+ */
+function queueKey(ctx: Context): string | undefined {
+  const m = ctx.businessMessage;
+  if (m) {
+    const side = m.from?.id === m.chat.id ? "peer" : "owner";
+    return `${side}:${m.business_connection_id}:${m.chat.id}`;
+  }
+  const userId = ctx.businessConnection?.user.id ?? ctx.from?.id;
+  return userId === undefined ? undefined : `user:${userId}`;
+}
+
 // ---------- 机器人 ----------
 
 export function createBot(token = config.botToken) {
@@ -79,6 +108,8 @@ export function createBot(token = config.botToken) {
   if (!config.ownerIds.length)
     console.warn("[bot] 没有设置 OWNER_ID，不会自动回复任何消息。给机器人发 /start 可以查到你的 ID。");
   const bot = new Bot(token, process.env.BOT_INFO ? { botInfo: JSON.parse(process.env.BOT_INFO) } : undefined);
+
+  bot.use(sequentialize(queueKey));
 
   // 去重：Telegram 在 webhook 超时后会重发同一个 update
   bot.use(async (ctx, next) => {
