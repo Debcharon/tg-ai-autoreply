@@ -86,6 +86,10 @@ function isExcluded(chat: Message["chat"]): boolean {
 
 const isOwner = (userId?: number) => userId !== undefined && config.ownerIds.includes(String(userId));
 
+function isStale(msg: Message): boolean {
+  return config.maxMessageAgeMinutes > 0 && Date.now() / 1000 - msg.date > config.maxMessageAgeMinutes * 60;
+}
+
 /** 主人是否已关闭自动回复、暂停了这个聊天，或已经亲自回复了这条消息 */
 async function ownerBlocks(connId: string, ownerId: number, msg: Message): Promise<boolean> {
   if (await store.get(keys.globalOff(ownerId))) return true;
@@ -171,6 +175,7 @@ export function createBot(token = config.botToken) {
 
     if (!conn.enabled || !conn.canReply) return;
     if (isExcluded(msg.chat)) return;
+    if (isStale(msg)) return;
     if (await ownerBlocks(connId, conn.ownerId, msg)) return;
 
     await ctx.replyWithChatAction("typing").catch(() => {});
