@@ -6,6 +6,7 @@
     "dev": "tsx watch --env-file-if-exists=.env src/dev.ts",
     "start": "tsx --env-file-if-exists=.env src/dev.ts",
     "typecheck": "tsc",
+    "test": "tsx --test test/*.test.ts",
     "set-webhook": "tsx --env-file-if-exists=.env scripts/set-webhook.ts"
   },
   "keywords": [],
