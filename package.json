@@ -6,6 +6,7 @@
     "dev": "tsx watch --env-file-if-exists=.env src/dev.ts",
     "start": "tsx --env-file-if-exists=.env src/dev.ts",
     "typecheck": "tsc",
+    "test": "tsx --test test/*.test.ts",
     "set-webhook": "tsx --env-file-if-exists=.env scripts/set-webhook.ts"
   },
   "keywords": [],
@@ -14,6 +15,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
     "@google/genai": "^3.7.0",
+    "@grammyjs/runner": "^2.0.3",
     "@upstash/redis": "^1.41.1",
     "grammy": "^1.48.0",
     "mysql2": "^3.26.1",

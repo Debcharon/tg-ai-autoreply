@@ -27,6 +27,8 @@ const DEFAULT_PERSONA = `你在代替 Telegram 账号的主人回复私聊消息
 export const config = {
   botToken: env("BOT_TOKEN"),
   webhookSecret: env("WEBHOOK_SECRET"),
+  // 主人的 Telegram 数字 ID（多个用逗号分隔）。只有这些账号能使用机器人；留空则不回复任何人
+  ownerIds: list("OWNER_ID"),
 
   provider: (env("AI_PROVIDER", "gemini").toLowerCase() as ProviderName),
 
@@ -57,4 +59,6 @@ export const config = {
   onlyChats: list("ONLY_CHATS"),
   // 你自己在某个聊天里手动回复后，机器人在这个聊天里暂停多少分钟（0 = 不暂停）
   ownerTakeoverMinutes: num("OWNER_TAKEOVER_MINUTES", 30),
+  // 超过这么多分钟的旧消息只记入上下文、不回复，避免停机恢复后集中补回（0 = 不限制）
+  maxMessageAgeMinutes: num("MAX_MESSAGE_AGE_MINUTES", 5),
 };

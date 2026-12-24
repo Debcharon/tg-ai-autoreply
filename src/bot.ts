@@ -1,3 +1,4 @@
+import { sequentialize } from "@grammyjs/runner";
 import { Bot, type Context } from "grammy";
 import type { BusinessConnection, Message } from "grammy/types";
 import { config } from "./config.js";
@@ -20,7 +21,7 @@ const keys = {
   history: (connId: string, chatId: number) => `hist:${connId}:${chatId}`,
   pause: (connId: string, chatId: number) => `pause:${connId}:${chatId}`,
   globalOff: (ownerId: number) => `off:${ownerId}`,
-  owner: (userId: number) => `owner:${userId}`,
+  ownerReply: (connId: string, chatId: number) => `ownerreply:${connId}:${chatId}`,
   update: (id: number) => `upd:${id}`,
 };
 
@@ -42,10 +43,30 @@ async function getConn(ctx: Context, connId: string): Promise<ConnInfo> {
   return info;
 }
 
-async function appendHistory(connId: string, chatId: number, turn: ChatTurn) {
+// 同一聊天的历史是「读出 → 追加 → 写回」，并发时要排队，否则会互相覆盖
+const historyLocks = new Map<string, Promise<unknown>>();
+
+/** 历史里的一条；主人亲自发的会带上 message_id，用来判断先后 */
+type StoredTurn = ChatTurn & { ownerMessageId?: number };
+
+/** beforeId：对方消息的 message_id，会插到主人在它之后发的回复前面 */
+function appendHistory(connId: string, chatId: number, turn: StoredTurn, beforeId?: number): Promise<StoredTurn[]> {
   const key = keys.history(connId, chatId);
-  const list = (await store.get<ChatTurn[]>(key)) ?? [];
-  list.push(turn);
+  const prev = historyLocks.get(key) ?? Promise.resolve();
+  const task = prev.catch(() => {}).then(() => writeHistory(key, turn, beforeId));
+  historyLocks.set(key, task);
+  const release = () => {
+    if (historyLocks.get(key) === task) historyLocks.delete(key);
+  };
+  task.then(release, release);
+  return task;
+}
+
+async function writeHistory(key: string, turn: StoredTurn, beforeId = Infinity) {
+  const list = (await store.get<StoredTurn[]>(key)) ?? [];
+  // 主人的消息不排队，可能比更早的对方消息先记录
+  const i = list.findIndex((t) => (t.ownerMessageId ?? 0) > beforeId);
+  list.splice(i < 0 ? list.length : i, 0, turn);
   await store.set(key, list.slice(-config.historyLimit), 7 * DAY);
   return list.slice(-config.historyLimit);
 }
@@ -69,11 +90,46 @@ function isExcluded(chat: Message["chat"]): boolean {
   return ids.some((i) => config.excludeChats.includes(i));
 }
 
+const isOwner = (userId?: number) => userId !== undefined && config.ownerIds.includes(String(userId));
+
+function isStale(msg: Message): boolean {
+  return config.maxMessageAgeMinutes > 0 && Date.now() / 1000 - msg.date > config.maxMessageAgeMinutes * 60;
+}
+
+/** 主人是否已关闭自动回复、暂停了这个聊天，或已经亲自回复了这条消息 */
+async function ownerBlocks(connId: string, ownerId: number, msg: Message): Promise<boolean> {
+  if (await store.get(keys.globalOff(ownerId))) return true;
+  if (await store.get(keys.pause(connId, msg.chat.id))) return true;
+  // 同一聊天里 message_id 递增，比它大说明主人是在这条消息之后回复的
+  const repliedAt = await store.get<number>(keys.ownerReply(connId, msg.chat.id));
+  return repliedAt !== null && repliedAt > msg.message_id;
+}
+
+/**
+ * 同一聊天里对方的消息按顺序处理；主人的消息单独排队，
+ * 这样 AI 还在生成时主人的回复也能立刻生效。
+ */
+function queueKey(ctx: Context): string | undefined {
+  const m = ctx.businessMessage;
+  if (m) {
+    const side = m.from?.id === m.chat.id ? "peer" : "owner";
+    return `${side}:${m.business_connection_id}:${m.chat.id}`;
+  }
+  const userId = ctx.businessConnection?.user.id ?? ctx.from?.id;
+  return userId === undefined ? undefined : `user:${userId}`;
+}
+
 // ---------- 机器人 ----------
 
 export function createBot(token = config.botToken) {
   if (!token) throw new Error("缺少 BOT_TOKEN");
+  const badId = config.ownerIds.find((id) => !/^\d+$/.test(id));
+  if (badId) throw new Error(`OWNER_ID 必须是数字 ID，不能是用户名：${badId}`);
+  if (!config.ownerIds.length)
+    console.warn("[bot] 没有设置 OWNER_ID，不会自动回复任何消息。给机器人发 /start 可以查到你的 ID。");
   const bot = new Bot(token, process.env.BOT_INFO ? { botInfo: JSON.parse(process.env.BOT_INFO) } : undefined);
+
+  bot.use(sequentialize(queueKey));
 
   // 去重：Telegram 在 webhook 超时后会重发同一个 update
   bot.use(async (ctx, next) => {
@@ -83,9 +139,12 @@ export function createBot(token = config.botToken) {
   // 1) 你在 Telegram 设置里连接/断开/修改机器人权限时
   bot.on("business_connection", async (ctx) => {
     const c = ctx.businessConnection;
+    if (!isOwner(c.user.id)) {
+      console.warn(`[bot] 忽略非主人账号的连接：${c.user.id}`);
+      return;
+    }
     const info = toConnInfo(c);
     await store.set(keys.conn(c.id), info, 30 * DAY);
-    await store.set(keys.owner(info.ownerId), true, 365 * DAY);
 
     const note = !info.enabled
       ? "已断开连接，自动回复停止。"
@@ -102,6 +161,7 @@ export function createBot(token = config.botToken) {
     if (!connId) return;
     const chatId = msg.chat.id;
     const conn = await getConn(ctx, connId);
+    if (!isOwner(conn.ownerId)) return; // 别人把机器人连到了自己的账号
     const text = messageText(msg);
 
     // 机器人自己代发的消息：已经记录过了
@@ -109,19 +169,20 @@ export function createBot(token = config.botToken) {
 
     // 你本人手动回复：记进历史，并让机器人在这个聊天里暂停一段时间
     if (msg.from?.id === conn.ownerId) {
-      if (text) await appendHistory(connId, chatId, { role: "assistant", text });
+      await store.set(keys.ownerReply(connId, chatId), msg.message_id, DAY);
       if (config.ownerTakeoverMinutes > 0)
         await store.set(keys.pause(connId, chatId), true, config.ownerTakeoverMinutes * 60);
+      if (text) await appendHistory(connId, chatId, { role: "assistant", text, ownerMessageId: msg.message_id });
       return;
     }
 
     if (!text) return;
-    const history = await appendHistory(connId, chatId, { role: "user", text });
+    const history = await appendHistory(connId, chatId, { role: "user", text }, msg.message_id);
 
     if (!conn.enabled || !conn.canReply) return;
     if (isExcluded(msg.chat)) return;
-    if (await store.get(keys.globalOff(conn.ownerId))) return;
-    if (await store.get(keys.pause(connId, chatId))) return;
+    if (isStale(msg)) return;
+    if (await ownerBlocks(connId, conn.ownerId, msg)) return;
 
     await ctx.replyWithChatAction("typing").catch(() => {});
 
@@ -137,29 +198,31 @@ export function createBot(token = config.botToken) {
       return; // 出错就不回，避免发出奇怪的内容
     }
     if (!reply) return;
+    // 生成要花几秒，期间主人可能已经亲自回复或发了 /off
+    if (await ownerBlocks(connId, conn.ownerId, msg)) return;
 
     await ctx.reply(reply); // grammY 会自动带上 business_connection_id
     await appendHistory(connId, chatId, { role: "assistant", text: reply });
   });
 
   // 3) 你直接和机器人私聊：开关命令
-  const ownerOnly = async (ctx: Context) => !!ctx.from && !!(await store.get(keys.owner(ctx.from.id)));
-
   bot.command("off", async (ctx) => {
-    if (!(await ownerOnly(ctx))) return;
+    if (!isOwner(ctx.from?.id)) return;
     await store.set(keys.globalOff(ctx.from!.id), true);
     await ctx.reply("已暂停全部自动回复。发 /on 恢复。");
   });
   bot.command("on", async (ctx) => {
-    if (!(await ownerOnly(ctx))) return;
+    if (!isOwner(ctx.from?.id)) return;
     await store.del(keys.globalOff(ctx.from!.id));
     await ctx.reply("自动回复已开启。");
   });
   bot.command(["status", "start"], async (ctx) => {
-    if (!(await ownerOnly(ctx))) {
-      await ctx.reply("请在 Telegram 设置 → Telegram Business → 聊天机器人 里连接我。");
+    // 还没配置主人时，告诉对方自己的 ID，方便填写 OWNER_ID
+    if (!config.ownerIds.length) {
+      await ctx.reply(`你的 Telegram ID：${ctx.from?.id}\n如果你是机器人的主人，请把它填到 OWNER_ID 并重启。`);
       return;
     }
+    if (!isOwner(ctx.from?.id)) return;
     const off = await store.get(keys.globalOff(ctx.from!.id));
     await ctx.reply(
       `自动回复：${off ? "已暂停" : "开启中"}\nAI：${config.provider}\n` +

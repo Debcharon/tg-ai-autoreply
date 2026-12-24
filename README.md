@@ -5,6 +5,7 @@
 - AI 可切换：**Gemini（默认）**、OpenAI 及所有 OpenAI 兼容接口（DeepSeek、通义千问、OpenRouter、Ollama…）、Claude。改 `AI_PROVIDER` 即可。
 - 带最近聊天记录作为上下文，可自定义语气（`PERSONA_PROMPT`）。
 - 排除名单 / 白名单；你亲自回复后该聊天自动暂停一段时间，避免抢话。
+- 只为 `OWNER_ID` 指定的账号工作，别人连接你的机器人不会生效。
 - 和机器人私聊发 `/off`、`/on`、`/status` 一键开关。
 - 存储可切换：**SQLite（默认）**、MySQL/MariaDB、PostgreSQL、Upstash Redis。
 - 部署方式：自己的服务器（Docker 或 systemd，长轮询，不需要域名和 HTTPS），或者 Vercel webhook。
@@ -23,6 +24,8 @@ npm install
 cp .env.example .env    # 填 BOT_TOKEN 和 GEMINI_API_KEY
 npm run dev
 ```
+
+给机器人发 `/start`，把它回复的数字 ID 填到 `.env` 的 `OWNER_ID`，然后重启（**不填不会自动回复**）。
 
 然后在 Telegram 手机端：**设置 → Telegram Business → 聊天机器人（Chatbots）**，输入你的机器人用户名，
 选择要管理的聊天，并打开「回复消息」权限。连接成功后机器人会私聊你一条确认消息。
@@ -54,7 +57,7 @@ GRANT ALL ON tgbot.* TO 'tgbot'@'%';
 `latest` 跟随 main 分支，版本号标签跟随 Release。只需要 `docker-compose.yml` 和 `.env` 两个文件：
 
 ```bash
-cp .env.example .env      # 填 BOT_TOKEN、GEMINI_API_KEY，选 STORE
+cp .env.example .env      # 填 BOT_TOKEN、OWNER_ID、GEMINI_API_KEY，选 STORE
 docker compose pull
 docker compose up -d
 docker compose logs -f    # 看到「机器人已启动」就行
@@ -84,7 +87,7 @@ journalctl -u tg-ai-autoreply -f
 
 1. 把代码推到 GitHub，在 Vercel 导入项目（无需构建命令）。
 2. Vercel → Storage → 添加 **Upstash Redis** 并关联到项目（serverless 上 SQLite 文件不能持久保存，所以要用它）。环境变量里不要设 `STORE=sqlite`。
-3. 在 Environment Variables 里填 `.env.example` 里的变量（至少 `BOT_TOKEN`、`WEBHOOK_SECRET`、`GEMINI_API_KEY`）。
+3. 在 Environment Variables 里填 `.env.example` 里的变量（至少 `BOT_TOKEN`、`OWNER_ID`、`WEBHOOK_SECRET`、`GEMINI_API_KEY`）。
 4. 部署后，在本地执行一次（.env 里要有同样的 `BOT_TOKEN` 和 `WEBHOOK_SECRET`）：
    ```bash
    npm run set-webhook -- https://你的项目.vercel.app
@@ -116,7 +119,8 @@ journalctl -u tg-ai-autoreply -f
 - 只处理私聊；群聊不在 Telegram Business 的范围内。
 - 图片、语音等非文字消息目前只会以 `[图片]`、`[语音消息]` 的描述传给 AI，不会识别内容。
 - AI 出错时机器人保持沉默，不会发出错误信息。
-- 你自己发的消息会记入上下文；在某个聊天里亲自回复后，机器人在那个聊天暂停 `OWNER_TAKEOVER_MINUTES` 分钟。
+- 你自己发的消息会记入上下文；在某个聊天里亲自回复后，机器人在那个聊天暂停 `OWNER_TAKEOVER_MINUTES` 分钟。AI 正在生成时你先回复了，那条 AI 回复也不会发出。
+- 超过 `MAX_MESSAGE_AGE_MINUTES` 分钟（默认 5）的旧消息只记入上下文，不回复。
 
 ## 代码结构
 
