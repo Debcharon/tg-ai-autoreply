@@ -201,9 +201,9 @@ export function createBot(token = config.botToken) {
     // 生成要花几秒，期间主人可能已经亲自回复或发了 /off
     if (await ownerBlocks(connId, conn.ownerId, msg)) return;
 
-    const { text: body, entities } = withSources(reply.text, reply.sources);
     // grammY 会自动带上 business_connection_id
-    await ctx.reply(body, entities.length ? { entities, link_preview_options: { is_disabled: true } } : undefined);
+    for (const { text: body, entities } of toMessages(reply.text, reply.sources))
+      await ctx.reply(body, entities.length ? { entities, link_preview_options: { is_disabled: true } } : undefined);
     await appendHistory(connId, chatId, { role: "assistant", text: reply.text });
   });
 
@@ -237,15 +237,43 @@ export function createBot(token = config.botToken) {
   return bot;
 }
 
-/** 联网搜索时在末尾附上可点击的来源（各家 AI 都要求展示） */
-export function withSources(text: string, sources: Source[]): { text: string; entities: MessageEntity[] } {
-  const entities: MessageEntity[] = [];
-  sources.forEach(({ title, url }, i) => {
-    text += i === 0 ? "\n\n来源：" : "、";
-    entities.push({ type: "text_link", offset: text.length, length: title.length, url });
-    text += title;
-  });
-  return { text, entities };
+const MAX_MESSAGE_LENGTH = 4096; // Telegram 单条消息的上限
+
+interface OutgoingMessage {
+  text: string;
+  entities: MessageEntity[];
+}
+
+/**
+ * 把回复拆成 Telegram 能发出的消息，太长就分多条。
+ * 联网搜索时在末尾附上可点击的来源（各家 AI 都要求展示），放不下就单独发一条。
+ */
+export function toMessages(text: string, sources: Source[]): OutgoingMessage[] {
+  const messages: OutgoingMessage[] = [];
+  while (text.length > MAX_MESSAGE_LENGTH) {
+    // 尽量在换行处断开；没有合适的换行就硬切，但不切开 emoji
+    let end = text.lastIndexOf("\n", MAX_MESSAGE_LENGTH);
+    if (end < MAX_MESSAGE_LENGTH / 2) end = MAX_MESSAGE_LENGTH;
+    if (/[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+    messages.push({ text: text.slice(0, end), entities: [] });
+    text = text.slice(end).trimStart();
+  }
+  if (text) messages.push({ text, entities: [] });
+  if (!sources.length) return messages;
+
+  // 限制数量和标题长度，保证来源本身不会超过一条消息
+  const shown = sources.slice(0, 50).map(({ title, url }) => ({ title: [...title].slice(0, 30).join(""), url }));
+  const block = "来源：" + shown.map((s) => s.title).join("、");
+  let last = messages.at(-1);
+  if (last && last.text.length + 2 + block.length <= MAX_MESSAGE_LENGTH) last.text += "\n\n";
+  else messages.push((last = { text: "", entities: [] }));
+  let offset = last.text.length + "来源：".length;
+  last.text += block;
+  for (const { title, url } of shown) {
+    last.entities.push({ type: "text_link", offset, length: title.length, url });
+    offset += title.length + 1;
+  }
+  return messages;
 }
 
 function contextLine(msg: Message): string {

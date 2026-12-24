@@ -38,7 +38,7 @@ Object.assign(process.env, {
 const { generateReply, searchEnabled } = await import("../src/ai/index.js");
 const { OpenAIProvider } = await import("../src/ai/openai.js");
 const { config } = await import("../src/config.js");
-const { withSources } = await import("../src/bot.js");
+const { toMessages } = await import("../src/bot.js");
 
 const input = { system: "S", history: [{ role: "user" as const, text: "今天天气" }], maxTokens: 500 };
 
@@ -166,8 +166,24 @@ test("来源以可点击链接附在末尾，位置正确", () => {
     { title: "a.com", url: "https://a.com/1" },
     { title: "b.com", url: "https://b.com/2" },
   ];
-  const { text, entities } = withSources("晴天😀", sources);
+  const [{ text, entities }, ...rest] = toMessages("晴天😀", sources);
+  assert.equal(rest.length, 0);
   assert.equal(text, "晴天😀\n\n来源：a.com、b.com");
   assert.deepEqual(entities.map((e) => text.slice(e.offset, e.offset + e.length)), ["a.com", "b.com"]);
-  assert.deepEqual(withSources("嗯", []), { text: "嗯", entities: [] });
+  assert.deepEqual(toMessages("嗯", []), [{ text: "嗯", entities: [] }]);
+});
+
+test("超过 4096 字符时分多条发送，不丢内容和来源", () => {
+  const source = { title: "example.com", url: "https://example.com" };
+  const near = toMessages("字".repeat(4090), [source]);
+  assert.deepEqual(near.map((m) => m.text.length), [4090, "来源：example.com".length]);
+  assert.equal(near[1].text.slice(near[1].entities[0].offset), "example.com");
+
+  const long = "a" + "😀".repeat(4000);
+  const parts = toMessages(long, []);
+  assert.equal(parts.map((m) => m.text).join(""), long);
+  assert.ok(parts.every((m) => m.text.length <= 4096 && !/\p{Surrogate}/u.test(m.text)));
+
+  const many = Array.from({ length: 80 }, () => ({ title: "😀".repeat(100), url: "https://example.com" }));
+  assert.ok(toMessages("嗯", many).every((m) => m.text.length <= 4096 && m.entities.length <= 100));
 });
